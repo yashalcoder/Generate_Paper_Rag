@@ -1,6 +1,9 @@
 fastapi
 pydantic
 pg8000
+sqlalchemy
+python-dotenv
+uvicorn
 reportlab
 openai
 google-genai
