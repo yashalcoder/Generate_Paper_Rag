@@ -1,0 +1,11 @@
+{
+  "access_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJjNDJkNjA1Zi03ODU5LTQ1OTMtODYyYS0xZDlhNDFjZWNkYjYiLCJyb2xlIjoib3JnYW5pemF0aW9uIiwiZW1haWwiOiJ5YXNoYWxyYWZpcXVlMkBnbWFpbC5jb20iLCJpYXQiOjE3OTYwNTc5NzAsImV4cCI6MTc5NjE0NDM3MH0.n6M9F1hiO2q53AZzbb0LRuuUipap0Htdqv6GGXjbSYc",
+  "token_type": "bearer",
+  "expires_in": 86400,
+  "user": {
+    "id": "c42d605f-7859-4593-862a-1d9a41cecdb6",
+    "name": "Web School",
+    "email": "yashalrafique2@gmail.com",
+    "role": "organization"
+  }
+}
