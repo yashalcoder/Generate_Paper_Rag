@@ -17,7 +17,7 @@ if not JWT_SECRET:
 JWT_ALGORITHM = "HS256"
 ACCESS_TOKEN_MINUTES = int(os.getenv("ACCESS_TOKEN_MINUTES", "60"))
 RESET_CODE_MINUTES = 10
-
+RESET_TOKEN_MINUTES = 10
 
 # ---------- passwords ----------
 def hash_password(password: str) -> str:
@@ -100,3 +100,35 @@ def send_reset_email(to_email: str, code: str) -> None:
     except Exception as exc:
         print(f"[ERROR] Failed to send reset email: {exc!r}")
         print(f"[DEV] Password reset code for {to_email}: {code}")
+
+
+
+
+def _pwd_fingerprint(password_hash: str) -> str:
+    # Ties the reset token to the current password, so it dies once the password changes
+    return hmac.new(JWT_SECRET.encode(), password_hash.encode(), hashlib.sha256).hexdigest()[:16]
+
+
+def create_reset_token(user_id: str, email: str, password_hash: str) -> str:
+    now = datetime.now(timezone.utc)
+    payload = {
+        "sub": str(user_id),
+        "email": email,
+        "purpose": "password_reset",
+        "pwf": _pwd_fingerprint(password_hash),
+        "iat": now,
+        "exp": now + timedelta(minutes=RESET_TOKEN_MINUTES),
+    }
+    return jwt.encode(payload, JWT_SECRET, algorithm=JWT_ALGORITHM)
+
+
+def decode_reset_token(token: str) -> dict:
+    try:
+        payload = jwt.decode(token, JWT_SECRET, algorithms=[JWT_ALGORITHM])
+    except jwt.ExpiredSignatureError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Reset session expired, request a new code")
+    except jwt.InvalidTokenError:
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid reset token")
+    if payload.get("purpose") != "password_reset":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid reset token")
+    return payload

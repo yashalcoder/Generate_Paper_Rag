@@ -11,17 +11,23 @@ from app.database import get_db
 from app.middleware.auth import CurrentUser, get_current_user
 from app.models.organization import Organization, PasswordResetCode
 from app.schemas.auth import (
+    ChangePasswordRequest,
     ForgotPasswordRequest,
     LoginRequest,
     RegisterRequest,
     TokenResponse,
     UserOut,
     VerifyCodeRequest,
+    VerifyCodeResponse,
 )
 from app.services.auth import (
     ACCESS_TOKEN_MINUTES,
     RESET_CODE_MINUTES,
+    RESET_TOKEN_MINUTES,
+    _pwd_fingerprint,
     create_access_token,
+    create_reset_token,
+    decode_reset_token,
     generate_code,
     hash_code,
     hash_password,
@@ -29,6 +35,17 @@ from app.services.auth import (
     verify_password,
 )
 
+import hmac
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import Depends, HTTPException, status
+from sqlalchemy import func
+from sqlalchemy.orm import Session
+
+from app.models.organization import Organization, PasswordResetCode  # adjust import path to yours
+
+MAX_CODE_ATTEMPTS = 5
 router = APIRouter(prefix="/auth", tags=["Auth"])
 
 TRIAL_DAYS = 14
@@ -134,49 +151,72 @@ def forgot_password(
     return {"message": "If this email is registered, a verification code has been sent."}
 
 
-# ------------------------------------------------------------- VERIFY CODE
-@router.post("/verify-code", response_model=TokenResponse)
-def verify_code(data: VerifyCodeRequest, db: Session = Depends(get_db)):
-    email = data.email.lower()
-    bad = HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired code")
+
+
+@router.post("/verify-code", response_model=VerifyCodeResponse)
+def verify_code(body: VerifyCodeRequest, db: Session = Depends(get_db)):
+    invalid = HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or expired code")
+    email = body.email.lower()
 
     record = (
         db.query(PasswordResetCode)
-        .filter(PasswordResetCode.email == email, PasswordResetCode.used.is_(False))
+        .filter(
+            func.lower(PasswordResetCode.email) == email,
+            PasswordResetCode.used.is_(False),
+        )
         .order_by(PasswordResetCode.created_at.desc())
         .first()
     )
-    if not record or record.expires_at < datetime.now(timezone.utc):
-        raise bad
+    if not record:
+        raise invalid
 
-    if record.attempts >= MAX_CODE_ATTEMPTS:
-        record.used = True
-        db.commit()
-        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many attempts. Request a new code.")
+    expires = record.expires_at
+    if expires.tzinfo is None:
+        expires = expires.replace(tzinfo=timezone.utc)
+    if datetime.now(timezone.utc) > expires or record.attempts >= MAX_CODE_ATTEMPTS:
+        raise invalid
 
-    if not hmac.compare_digest(record.code_hash, hash_code(data.code)):
+    if not hmac.compare_digest(record.code_hash, hash_code(body.code)):
         record.attempts += 1
-        db.commit()
-        raise bad
+        db.commit()  # persist the failed attempt before raising
+        raise invalid
 
-    org = db.query(Organization).filter(Organization.email == email).first()
+    org = db.query(Organization).filter(func.lower(Organization.email) == email).first()
     if not org:
-        raise bad
+        raise invalid
 
+    # Code is single-use
     record.used = True
-    if data.new_password:
-        org.password_hash = hash_password(data.new_password)
     db.commit()
 
-    return _token_response(org.id, org.name, org.email, "organization")
+    return VerifyCodeResponse(
+        reset_token=create_reset_token(str(org.id), org.email, org.password_hash),
+        expires_in=RESET_TOKEN_MINUTES * 60,
+    )
 
 
-# --------------------------------------------- EXAMPLE PROTECTED ENDPOINT
-@router.get("/me", response_model=UserOut)
-def me(user: CurrentUser = Depends(get_current_user), db: Session = Depends(get_db)):
-    if user.role == "admin":
-        return UserOut(id="admin", name="Admin", email=user.email, role="admin")
-    org = db.query(Organization).filter(Organization.id == user.id).first()
-    if not org:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "User not found")
-    return UserOut(id=str(org.id), name=org.name, email=org.email, role="organization")
+@router.post("/change-password")
+def change_password(body: ChangePasswordRequest, db: Session = Depends(get_db)):
+    payload = decode_reset_token(body.reset_token)
+    bad_token = HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid reset token")
+
+    try:
+        org_id = uuid.UUID(payload["sub"])
+    except (ValueError, KeyError):
+        raise bad_token
+
+    org = db.query(Organization).filter(Organization.id == org_id).first()
+    if not org or org.email != payload.get("email"):
+        raise bad_token
+
+    # Token is tied to the current password hash, so it works only once
+    if not hmac.compare_digest(payload.get("pwf", ""), _pwd_fingerprint(org.password_hash)):
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Reset token already used")
+
+    if verify_password(body.new_password, org.password_hash):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "New password must differ from the old one")
+
+    org.password_hash = hash_password(body.new_password)
+    db.commit()
+
+    return {"message": "Password changed successfully"}

@@ -62,14 +62,6 @@ class ForgotPasswordRequest(BaseModel):
 class VerifyCodeRequest(BaseModel):
     email: EmailStr
     code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
-    # Optional: send this to also set a new password while verifying
-    new_password: Optional[str] = None
-
-    @field_validator("new_password")
-    @classmethod
-    def strong_password(cls, v):
-        return _check_password(v) if v else v
-
 
 class UserOut(BaseModel):
     id: str
@@ -81,3 +73,22 @@ class TokenResponse(BaseModel):
     token_type: str = "bearer"
     expires_in: int
     user: UserOut
+
+class VerifyCodeRequest(BaseModel):
+    email: EmailStr
+    code: str = Field(min_length=6, max_length=6, pattern=r"^\d{6}$")
+
+
+class VerifyCodeResponse(BaseModel):
+    reset_token: str
+    expires_in: int  # seconds
+
+
+class ChangePasswordRequest(BaseModel):
+    reset_token: str
+    new_password: str
+
+    @field_validator("new_password")
+    @classmethod
+    def strong_password(cls, v):
+        return _check_password(v)
