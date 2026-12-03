@@ -170,6 +170,15 @@ class PaperRequest(BaseModel):
         True,
         description="Add an answer key and marking scheme on separate pages at the end",
     )
+    template_id: Optional[int] = Field(
+        None,
+        description="ID of a PDF template in paper_templates. The LLM answers in that template's "
+                    "JSON shape and the PDF is rendered with its stored ReportLab code.",
+    )
+    attempt_short: Optional[int] = Field(
+        None, ge=1, description="Template option: 'attempt any N' short questions")
+    attempt_long: Optional[int] = Field(
+        None, ge=1, description="Template option: 'attempt any N' long questions")
 
 
 # ---------------- RAG RETRIEVAL ----------------
@@ -306,7 +315,23 @@ def split_counts(total, keys):
 
 # ---------------- PROMPT BUILDER ----------------
 
-def build_prompt(ctx, req, plan, problems):
+DEFAULT_OUTPUT_SCHEMA = """{
+    "mcq": [
+        {
+            "topic": "1.3",
+            "question": "Question text",
+            "options": ["Option A", "Option B", "Option C", "Option D"],
+            "answer_index": 0,
+            "explanation": "Explanation"
+        }
+    ],
+    "short": [{"topic": "1.3", "question": "Question text", "answer": "Answer"}],
+    "long": [{"topic": "1.3", "question": "Question text", "answer": "Detailed answer"}]
+}"""
+
+
+def build_prompt(ctx, req, plan, problems, output_schema=None):
+    output_schema = output_schema or DEFAULT_OUTPUT_SCHEMA
     blocks = []
 
     for topic in ctx:
@@ -379,40 +404,9 @@ RULES:
 - Follow the requested question distribution.
 - Do not generate extra questions.
 
-RETURN ONLY A VALID JSON OBJECT:
+RETURN ONLY A VALID JSON OBJECT IN EXACTLY THIS SHAPE (same keys, same nesting):
 
-{{
-    "mcq": [
-        {{
-            "topic": "1.3",
-            "question": "Question text",
-            "options": [
-                "Option A",
-                "Option B",
-                "Option C",
-                "Option D"
-            ],
-            "answer_index": 0,
-            "explanation": "Explanation"
-        }}
-    ],
-
-    "short": [
-        {{
-            "topic": "1.3",
-            "question": "Question text",
-            "answer": "Answer"
-        }}
-    ],
-
-    "long": [
-        {{
-            "topic": "1.3",
-            "question": "Question text",
-            "answer": "Detailed answer"
-        }}
-    ]
-}}
+{output_schema}
 
 {fix}
 
@@ -869,7 +863,7 @@ def safe_filename(req: PaperRequest):
 
 # ---------------- GENERATE PAPER ----------------
 
-def run_generation(req: PaperRequest):
+def run_generation(req: PaperRequest, output_schema=None):
     if req.mcq + req.short + req.long == 0:
         raise HTTPException(422, "Ask for at least one question")
 
@@ -892,7 +886,7 @@ def run_generation(req: PaperRequest):
 
     for _attempt in range(3):
         try:
-            prompt = build_prompt(ctx, req, plan, problems)
+            prompt = build_prompt(ctx, req, plan, problems, output_schema)
             paper = call_llm(prompt)
 
         except HTTPException:

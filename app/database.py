@@ -100,6 +100,7 @@ def init_db():
     """Verify database connectivity and create registered ORM tables."""
     # Import ORM models so they register with Base.metadata before create_all
     import app.models.organization  # noqa: F401
+    import app.models.paper_template  # noqa: F401
 
     with engine.connect() as conn:
         conn.execute(text("SELECT 1"))
