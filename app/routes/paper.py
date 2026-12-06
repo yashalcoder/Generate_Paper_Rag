@@ -75,7 +75,7 @@ def generate_paper_json(req: PaperRequest, db: Session = Depends(get_db)):
 
 @router.get("/templates")
 def templates(db: Session = Depends(get_db)):
-    """Renders every active template from the DB and returns all PDFs as one ZIP."""
+    """Renders every active sdas template from the DB and returns all PDFs as one ZIP."""
     zip_bytes, errors = render_all_templates(db)
     return Response(
         content=zip_bytes,
