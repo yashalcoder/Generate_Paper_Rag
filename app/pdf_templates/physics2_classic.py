@@ -206,3 +206,6 @@ def render(data):
     )
     doc.build(story, onFirstPage=footer, onLaterPages=footer)
     return buf.getvalue()
+
+
+

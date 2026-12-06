@@ -45,3 +45,48 @@ def render_pdf(tpl: PaperTemplate, data: dict) -> bytes:
     if not isinstance(pdf, (bytes, bytearray)) or not pdf.startswith(b"%PDF"):
         raise HTTPException(500, f"Template '{tpl.slug}' did not return PDF bytes")
     return bytes(pdf)
+import copy, json, logging
+from io import BytesIO
+from zipfile import ZipFile, ZIP_DEFLATED
+
+logger = logging.getLogger(__name__)
+
+_cache: dict[tuple, bytes] = {}   # (id, updated_at) -> pdf bytes
+
+
+def schema_as_data(tpl) -> dict:
+    """Use the template's own output_schema as the data passed to render()."""
+    data = tpl.output_schema
+    # handle a JSON column (dict) or text column (str), even if double-encoded
+    for _ in range(2):
+        if isinstance(data, str):
+            data = json.loads(data)
+    if not isinstance(data, dict):
+        raise ValueError(f"output_schema is {type(data).__name__}, expected an object")
+    return copy.deepcopy(data)   # deepcopy so render() can't mutate the DB object
+def preview_data(tpl) -> dict:
+    if not isinstance(tpl.sample_data, dict):
+        raise ValueError(f"template '{tpl.slug}' has no sample_data")
+    return copy.deepcopy(tpl.sample_data)
+def render_all_templates(db: Session):
+    buf = BytesIO()
+    errors: list[str] = []
+    with ZipFile(buf, "w", ZIP_DEFLATED) as zf:
+        for tpl in list_templates(db):
+            key = (tpl.id, tpl.updated_at)
+            try:
+                if key not in _cache:
+                    _cache[key] = render_pdf(tpl, preview_data(tpl))
+                zf.writestr(f"{tpl.id}_{tpl.slug}.pdf", _cache[key])
+            except Exception as e:
+                msg = f"{tpl.slug}: {getattr(e, 'detail', e)}"
+                logger.exception(msg)
+                errors.append(msg)
+        if errors:
+            zf.writestr("errors.txt", "\n".join(errors))
+    return buf.getvalue(), errors
+
+
+def render_template_preview(tpl: PaperTemplate) -> bytes:
+    """Render one template using its sample_data column."""
+    return render_pdf(tpl, preview_data(tpl))

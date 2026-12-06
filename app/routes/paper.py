@@ -1,8 +1,9 @@
 from fastapi import APIRouter, Depends, HTTPException, Response
 from sqlalchemy.orm import Session
 from app.database import get_db
-from app.services.pdf_templates import get_template, list_templates, render_pdf
+from app.services.pdf_templates import get_template, list_templates, render_all_templates, render_pdf, render_template_preview
 from app.services.rag import PaperRequest, build_pdf, run_generation, safe_filename
+
 router = APIRouter(tags=["Paper"])
 @router.post(
     "/generate-paper",
@@ -68,13 +69,31 @@ def generate_paper_json(req: PaperRequest, db: Session = Depends(get_db)):
     return run_generation(req, tpl.output_schema if tpl else None)
 
 
+
+
+
+
 @router.get("/templates")
-
-
-
 def templates(db: Session = Depends(get_db)):
-    """Templates a user can pick from (id, name, description). Code is never exposed."""
-    return [
-        {"id": t.id, "slug": t.slug, "name": t.name, "description": t.description}
-        for t in list_templates(db)
-    ]
+    """Renders every active template from the DB and returns all PDFs as one ZIP."""
+    zip_bytes, errors = render_all_templates(db)
+    return Response(
+        content=zip_bytes,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="templates.zip"',
+            "X-Template-Errors": str(len(errors)),
+            "Access-Control-Expose-Headers": "X-Template-Errors, Content-Disposition",
+        },
+    )
+
+@router.get("/templates/{template_id}/pdf")
+def template_pdf(template_id: int, db: Session = Depends(get_db)):
+    """Single template preview as a PDF."""
+    tpl = get_template(db, template_id)
+    pdf = render_template_preview(tpl)
+    return Response(
+        content=pdf,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{tpl.slug}.pdf"'},
+    )
