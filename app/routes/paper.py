@@ -73,27 +73,58 @@ def generate_paper_json(req: PaperRequest, db: Session = Depends(get_db)):
 
 
 
+# @router.get("/templates")
+# def templates(db: Session = Depends(get_db)):
+#     """Renders every active sdas template from the DB and returns all PDFs as one ZIP."""
+#     zip_bytes, errors = render_all_templates(db)
+#     return Response(
+#         content=zip_bytes,
+#         media_type="application/zip",
+#         headers={
+#             "Content-Disposition": 'attachment; filename="templates.zip"',
+#             "X-Template-Errors": str(len(errors)),
+#             "Access-Control-Expose-Headers": "X-Template-Errors, Content-Disposition",
+#         },
+#     )
+
+# @router.get("/templates/{template_id}/pdf")
+# def template_pdf(template_id: int, db: Session = Depends(get_db)):
+#     """Single template preview as a PDF."""
+#     tpl = get_template(db, template_id)
+#     pdf = render_template_preview(tpl)
+#     return Response(
+#         content=pdf,
+#         media_type="application/pdf",
+#         headers={"Content-Disposition": f'inline; filename="{tpl.slug}.pdf"'},
+#     )
+
+
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import RedirectResponse
+from sqlalchemy.orm import Session
+
+from app.services.pdf_templates import get_template, list_templates
+
+
 @router.get("/templates")
 def templates(db: Session = Depends(get_db)):
-    """Renders every active sdas template from the DB and returns all PDFs as one ZIP."""
-    zip_bytes, errors = render_all_templates(db)
-    return Response(
-        content=zip_bytes,
-        media_type="application/zip",
-        headers={
-            "Content-Disposition": 'attachment; filename="templates.zip"',
-            "X-Template-Errors": str(len(errors)),
-            "Access-Control-Expose-Headers": "X-Template-Errors, Content-Disposition",
-        },
-    )
+    """Active templates with their stored preview PDF link. Code is never exposed."""
+    return [
+        {
+            "id": t.id,
+            "slug": t.slug,
+            "name": t.name,
+            "description": t.description,
+            "template_url": t.template_url,
+        }
+        for t in list_templates(db)
+    ]
+
 
 @router.get("/templates/{template_id}/pdf")
 def template_pdf(template_id: int, db: Session = Depends(get_db)):
-    """Single template preview as a PDF."""
+    """Redirects to the stored preview PDF for a single template."""
     tpl = get_template(db, template_id)
-    pdf = render_template_preview(tpl)
-    return Response(
-        content=pdf,
-        media_type="application/pdf",
-        headers={"Content-Disposition": f'inline; filename="{tpl.slug}.pdf"'},
-    )
+    if not tpl.template_url:
+        raise HTTPException(404, f"No template URL stored for template {template_id}")
+    return tpl.template_url

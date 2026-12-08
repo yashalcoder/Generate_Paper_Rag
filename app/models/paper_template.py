@@ -5,6 +5,7 @@ from sqlalchemy import Boolean, Column, DateTime, Integer, String, Text
 from app.database import Base
 from sqlalchemy import Column
 from sqlalchemy.dialects.postgresql import JSONB
+from sqlalchemy import Column, Text, String
 
 
 def utcnow():
@@ -27,3 +28,6 @@ class PaperTemplate(Base):
     created_at = Column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at = Column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
     sample_data = Column(JSONB, nullable=True)
+    # app/models/paper_template.py
+
+    template_url = Column(Text, nullable=True)
